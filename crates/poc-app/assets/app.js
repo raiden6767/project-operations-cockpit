@@ -584,6 +584,7 @@ async function renderOperations(view) {
           <div class="list">
             ${healthRow('GitHub identities', data.integrations.github_identities, data.integrations.github_connected ? 'good' : 'warn', data.integrations.github_connected ? 'configured' : 'not connected')}
             ${healthRow('Synchronization', data.sync.open_conflicts, data.sync.open_conflicts ? 'bad' : 'good', data.sync.open_conflicts ? 'conflicts need resolution' : 'no open conflicts')}
+            ${healthRow('Backups', data.backup.stale ? '!' : 'OK', data.backup.stale ? 'warn' : 'good', data.backup.last_backup_at ? `last backup ${relTime(data.backup.last_backup_at)}${data.backup.stale ? ' (overdue)' : ''}` : 'no backup recorded yet')}
             ${healthRow('Workspaces', data.workspaces, data.workspaces ? 'good' : 'neutral', 'local workspace records')}
           </div>
         </section>

@@ -746,6 +746,100 @@ fn accumulate_summary(report: &mut BatchRunReport, summary: RunSummary) {
     report.warnings += summary.warnings;
 }
 
+const LAST_BACKUP_SETTING: &str = "last_backup_at";
+/// Scheduled backups older than this many are pruned (newest are kept).
+const KEEP_SCHEDULED_BACKUPS: usize = 14;
+/// The dashboard warns when the last verified backup is older than this.
+pub const BACKUP_STALE_AFTER_HOURS: i64 = 48;
+
+/// Creates and verifies a backup, then records when it happened so the
+/// dashboard can warn if backups stop. `prefix` separates scheduled files
+/// (pruned) from manual ones (never pruned).
+pub fn run_backup(
+    state: &AppState,
+    prefix: &str,
+) -> Result<poc_storage::BackupReport, poc_storage::StorageError> {
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let dir = state.data_dir.join("backups");
+    let report = state
+        .storage
+        .backup_to(dir.join(format!("{prefix}-{stamp}.sqlite3")))?;
+    state
+        .storage
+        .set_setting(LAST_BACKUP_SETTING, &Utc::now().to_rfc3339())?;
+    if prefix == "auto-backup" {
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("auto-backup-"))
+            .map(|e| e.path())
+            .collect();
+        files.sort();
+        let excess = files.len().saturating_sub(KEEP_SCHEDULED_BACKUPS);
+        for old in files.into_iter().take(excess) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(report)
+}
+
+/// Last-backup info for the dashboard: (timestamp, stale warning).
+pub fn backup_status(
+    storage: &poc_storage::Storage,
+    now: chrono::DateTime<Utc>,
+) -> Result<(Option<String>, bool), poc_storage::StorageError> {
+    let last = storage.get_setting(LAST_BACKUP_SETTING)?;
+    let stale = match last
+        .as_deref()
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+    {
+        Some(at) => {
+            now - at.with_timezone(&Utc) > chrono::Duration::hours(BACKUP_STALE_AFTER_HOURS)
+        }
+        None => true,
+    };
+    Ok((last, stale))
+}
+
+/// Spawns the scheduled backup loop used by `poc serve`. Runs one backup
+/// shortly after startup if none has been recorded in the last interval.
+pub fn spawn_backup_scheduler(state: std::sync::Arc<AppState>, interval: std::time::Duration) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let state = state.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let due = match backup_status(&state.storage, Utc::now()) {
+                    Ok((Some(last), _)) => chrono::DateTime::parse_from_rfc3339(&last)
+                        .map(|at| {
+                            Utc::now() - at.with_timezone(&Utc)
+                                >= chrono::Duration::from_std(interval).unwrap_or_default()
+                        })
+                        .unwrap_or(true),
+                    _ => true,
+                };
+                if due {
+                    run_backup(&state, "auto-backup").map(Some)
+                } else {
+                    Ok(None)
+                }
+            })
+            .await;
+            match result {
+                Ok(Ok(Some(report))) => {
+                    tracing::info!(path = %report.path, "scheduled backup verified")
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => tracing::warn!(%error, "scheduled backup failed"),
+                Err(error) => tracing::warn!(%error, "scheduled backup task panicked"),
+            }
+        }
+    });
+}
+
 /// Spawns the background check loop used by `poc serve`. The first tick is
 /// skipped so startup is not blocked by a full sweep.
 pub fn spawn_scheduler(state: std::sync::Arc<AppState>, interval: std::time::Duration) {
