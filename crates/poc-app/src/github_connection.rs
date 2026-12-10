@@ -141,7 +141,7 @@ pub(crate) fn verified_student_owner(
             && student
                 .github_username
                 .as_deref()
-                .is_some_and(|login| login.eq_ignore_ascii_case(&owner))
+                .is_some_and(|login| login.eq_ignore_ascii_case(owner))
         {
             if let Some(account_id) = student.github_account_id {
                 if identity.replace((student.id, account_id)).is_some() {

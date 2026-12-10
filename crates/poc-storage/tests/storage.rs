@@ -1147,3 +1147,22 @@ fn browser_profile_metadata_replication_is_device_scoped() {
     assert_eq!(updated.local_profile_key, "device-a-student-browser-sync");
     assert_eq!(updated.status, "closed");
 }
+
+#[test]
+fn compaction_removes_only_old_synced_outbox_rows() {
+    let storage = storage();
+    seed_project(&storage);
+    let recovery = Actor::automation("outbox-recovery");
+    storage.flush_dirty_events(&recovery, 100).unwrap();
+    let ids: Vec<String> = storage
+        .pending_events(1)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.envelope.event_id)
+        .collect();
+    storage.mark_events_synced(&ids).unwrap();
+    // Too recent: kept. Older cutoff passed: removed. Unsynced row always kept.
+    assert_eq!(storage.compact_synced_outbox(Utc::now() - chrono::Duration::days(30)).unwrap(), 0);
+    assert_eq!(storage.compact_synced_outbox(Utc::now() + chrono::Duration::days(1)).unwrap(), 1);
+    assert_eq!(storage.outbox_stats().unwrap().pending, 1);
+}

@@ -43,7 +43,7 @@ fn applies_to(input: &str, url: &reqwest::Url) -> bool {
         && fields.get("path").map(String::as_str) == Some(url.path().trim_start_matches('/'))
         && fields
             .get("username")
-            .map_or(true, |username| username == "rivet")
+            .is_none_or(|username| username == "rivet")
 }
 
 pub async fn run(

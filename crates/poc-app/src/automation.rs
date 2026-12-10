@@ -765,6 +765,9 @@ pub fn spawn_scheduler(state: std::sync::Arc<AppState>, interval: std::time::Dur
                     .flush_dirty_events(&Actor::automation("outbox-recovery"), 100);
                 let result = run_all_checks(&state, &Actor::automation("scheduler"), &git);
                 let _ = run_deadline_sweep(&state.storage, Utc::now());
+                let _ = state
+                    .storage
+                    .compact_synced_outbox(Utc::now() - chrono::Duration::days(30));
                 result
             })
             .await;
