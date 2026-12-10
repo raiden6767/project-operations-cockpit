@@ -3774,3 +3774,21 @@ fn student_github_views_and_push_use_broker_and_local_status_survives_outage() {
         assert_eq!(status, StatusCode::OK);
     });
 }
+
+#[test]
+fn dashboard_warns_until_a_backup_is_recorded() {
+    let h = harness();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (_, dashboard) = call(&h, Method::GET, "/api/dashboard", None, "operator-a").await;
+        assert_eq!(dashboard["backup"]["stale"], true);
+        assert!(dashboard["backup"]["last_backup_at"].is_null());
+
+        let (status, _) = call(&h, Method::POST, "/api/backup", None, "operator-a").await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (_, dashboard) = call(&h, Method::GET, "/api/dashboard", None, "operator-a").await;
+        assert_eq!(dashboard["backup"]["stale"], false);
+        assert!(dashboard["backup"]["last_backup_at"].is_string());
+    });
+}
