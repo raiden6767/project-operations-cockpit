@@ -4,7 +4,7 @@ use crate::error::{Result, StorageError};
 use crate::models::{OutboxStats, StoredEvent, SyncConflict};
 use crate::registry::{conv_err, parse_actor_type, parse_enum};
 use crate::support::{index_entity, record_activity};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use poc_core::actions::ActionItem;
 use poc_core::activity::ActivityEvent;
 use poc_core::actors::Actor;
@@ -768,6 +768,17 @@ impl Storage {
         }
         tx.commit()?;
         Ok(marked)
+    }
+
+    /// Deletes outbox rows that were synced before `cutoff`. Entity versions live in
+    /// `entity_versions`, so only the replay-dedup record for old events is lost.
+    // ponytail: age-only retention; add a per-peer ack check if peers can lag past it.
+    pub fn compact_synced_outbox(&self, cutoff: DateTime<Utc>) -> Result<usize> {
+        let conn = self.conn()?;
+        Ok(conn.execute(
+            "DELETE FROM event_outbox WHERE synced_at IS NOT NULL AND synced_at < ?1",
+            [cutoff.to_rfc3339()],
+        )?)
     }
 
     pub fn outbox_stats(&self) -> Result<OutboxStats> {
