@@ -66,7 +66,7 @@ Usage: poc [--data-dir <dir>] <command>
 Commands:
   init                     Create the database and apply migrations
   seed                     Load demo records (only when the registry is empty)
-  serve [--port <port>] [--host <address>] [--check-interval <seconds>]
+  serve [--port <port>] [--host <address>] [--check-interval <seconds>] [--backup-interval <seconds>]
                            Start the local cockpit UI/API (default 127.0.0.1:8787;
                            bind a Tailscale address with --host;
                            background checks every 900s, 0 disables)
@@ -149,6 +149,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             let check_interval: u64 = flag_value(&args[1..], "--check-interval")
                 .unwrap_or_else(|| "900".to_string())
                 .parse()?;
+            // Seconds between scheduled backups; 0 disables them.
+            let backup_interval: u64 = flag_value(&args[1..], "--backup-interval")
+                .unwrap_or_else(|| "86400".to_string())
+                .parse()?;
             let storage = Arc::new(open_storage(&data_dir)?);
             // Flags override values configured in Settings (the UI).
             let host = match flag_value(&args[1..], "--host") {
@@ -200,6 +204,12 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 poc_app::automation::spawn_scheduler(
                     state.clone(),
                     std::time::Duration::from_secs(check_interval),
+                );
+            }
+            if backup_interval > 0 {
+                poc_app::automation::spawn_backup_scheduler(
+                    state.clone(),
+                    std::time::Duration::from_secs(backup_interval),
                 );
             }
             let recovered = state

@@ -3774,3 +3774,65 @@ fn student_github_views_and_push_use_broker_and_local_status_survives_outage() {
         assert_eq!(status, StatusCode::OK);
     });
 }
+
+#[test]
+fn dashboard_warns_until_a_backup_is_recorded() {
+    let h = harness();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (_, dashboard) = call(&h, Method::GET, "/api/dashboard", None, "operator-a").await;
+        assert_eq!(dashboard["backup"]["stale"], true);
+        assert!(dashboard["backup"]["last_backup_at"].is_null());
+
+        let (status, _) = call(&h, Method::POST, "/api/backup", None, "operator-a").await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (_, dashboard) = call(&h, Method::GET, "/api/dashboard", None, "operator-a").await;
+        assert_eq!(dashboard["backup"]["stale"], false);
+        assert!(dashboard["backup"]["last_backup_at"].is_string());
+    });
+}
+
+#[test]
+fn backup_scheduler_writes_prefixed_backup_prunes_to_retention_and_records_time() {
+    let h = harness();
+    let dir = h.state.data_dir.join("backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    // 15 older scheduled backups plus one manual backup that must never be pruned.
+    for day in 1..=15 {
+        std::fs::write(
+            dir.join(format!("auto-backup-202001{day:02}-000000.sqlite3")),
+            b"x",
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("manual-20200101-000000.sqlite3"), b"x").unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        assert!(h.storage.get_setting("last_backup_at").unwrap().is_none());
+        poc_app::automation::spawn_backup_scheduler(
+            h.state.clone(),
+            std::time::Duration::from_millis(50),
+        );
+        for _ in 0..100 {
+            if h.storage.get_setting("last_backup_at").unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+
+    assert!(h.storage.get_setting("last_backup_at").unwrap().is_some());
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let auto = names
+        .iter()
+        .filter(|n| n.starts_with("auto-backup-"))
+        .count();
+    assert_eq!(auto, 14, "pruned to the retention limit: {names:?}");
+    assert!(names.contains(&"manual-20200101-000000.sqlite3".to_string()));
+    assert!(!names.contains(&"auto-backup-20200101-000000.sqlite3".to_string()));
+}

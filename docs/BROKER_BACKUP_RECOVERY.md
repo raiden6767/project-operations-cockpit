@@ -128,3 +128,12 @@ To start from a clean cockpit workspace, save a new absolute directory path
 and the canonical GitHub URL in the project workspace, then select **Clone
 linked student repository**. Clone uses a read grant and publishes the
 checkout once Git succeeds. Choose a path that does not already exist.
+
+## Scheduled backups of the app database
+
+`poc serve` backs up the app database on a timer: `--backup-interval <seconds>`
+(default 86400; `0` disables). Each run writes a verified copy to
+`<data-dir>/backups/auto-backup-<timestamp>.sqlite3`, records the time, and keeps
+only the newest 14 `auto-backup-*` files; manual backups are never pruned. The
+dashboard warns when the last backup is older than 48 hours. This does not cover
+the broker database or credential store, which `poc-broker backup` handles above.

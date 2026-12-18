@@ -445,7 +445,13 @@ async fn dashboard(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>>
         .iter()
         .filter(|run| run.result == poc_storage::CheckResult::Fail)
         .count();
+    let (last_backup_at, backup_stale) = crate::automation::backup_status(storage, Utc::now())?;
     Ok(Json(json!({
+        "backup": {
+            "last_backup_at": last_backup_at,
+            "stale": backup_stale,
+            "stale_after_hours": crate::automation::BACKUP_STALE_AFTER_HOURS,
+        },
         "students": students.len(),
         "projects": projects.len(),
         "project_status_counts": storage.project_status_counts()?,
@@ -2054,12 +2060,7 @@ async fn resolve_conflict(
 // ------------------------------------------------------- backup & diagnostics
 
 async fn create_backup(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
-    let path = state
-        .data_dir
-        .join("backups")
-        .join(format!("backup-{stamp}.sqlite3"));
-    let report = state.storage.backup_to(&path)?;
+    let report = crate::automation::run_backup(&state, "backup")?;
     Ok(Json(json!({
         "path": report.path,
         "schema_version": report.schema_version,
