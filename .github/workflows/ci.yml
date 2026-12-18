@@ -1,13 +1,8 @@
-name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-
+name: ci
+on: [push, pull_request]
 jobs:
-  check:
-    runs-on: windows-latest
+  test:
+    runs-on: windows-latest # poc-browser needs WebView2; Linux runners lack GTK
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
